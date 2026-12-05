@@ -1,0 +1,49 @@
+# macOS
+.DS_Store
+
+# Local backups
+*.zip
+*_backup/
+lib_v*_backup/
+src_v*_backup/
+
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+key.properties
+*.pem
+*.p12
+
+# Flutter
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+.gradle/
+local.properties
+*.apk
+*.aab
+
+# Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# IDE
+.idea/
+*.iml
+
+# Logs
+*.log
+
+# Supabase
+supabase/.temp/
+supabase/.branches/
