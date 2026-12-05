@@ -1,0 +1,10 @@
+# Local backups
+lib_v*_backup/
+*.zip
+
+# Environment and secrets
+.env
+.env.*
+*.jks
+*.keystore
+key.properties
