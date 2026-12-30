@@ -1,3 +1,5 @@
+import '../widgets/study_app_bar.dart';
+import '../widgets/pinned_study_list.dart';
 import '../core/utils/natural_sort.dart';
 
 import 'package:flutter/material.dart';
@@ -6,6 +8,7 @@ import '../models/session.dart';
 import '../models/question.dart';
 import 'practice_screen.dart';
 import '../widgets/learning_grid.dart';
+import '../widgets/study_topic_list.dart';
 import '../widgets/loading_skeleton.dart';
 
 const polityTopics = <String>[
@@ -80,7 +83,7 @@ class AllQuestionsScreen extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: session,
     builder: (context, _) => Scaffold(
-      appBar: AppBar(title: const Text('All Questions')),
+      appBar: StudyAppBar(title: const Text('All Questions')),
       body: SafeArea(
         child: session.loading
             ? const LoadingSkeleton()
@@ -89,30 +92,13 @@ class AllQuestionsScreen extends StatelessWidget {
                 message: 'Could not load questions. Check your connection and retry.',
                 retry: session.load,
               )
-            : RefreshIndicator(
+            : SubjectList(
+                subjects: session.subjects,
                 onRefresh: session.load,
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    Text(
-                      'Select subject',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const SizedBox(height: 12),
-                    SubjectList(
-                      subjects: session.subjects,
-                      onSelect: (subject) => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => SyllabusTopicScreen(
-                            session: session,
-                            subject: subject,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                onSelect: (subject) => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) =>
+                    SyllabusTopicScreen(session: session, subject: subject)),
                 ),
               ),
       ),
@@ -133,7 +119,6 @@ class SyllabusTopicScreen extends StatefulWidget {
 }
 
 class _SyllabusTopicScreenState extends State<SyllabusTopicScreen> {
-  String query = '';
   @override
   Widget build(BuildContext context) {
     final questions = widget.session.questions
@@ -163,16 +148,13 @@ class _SyllabusTopicScreenState extends State<SyllabusTopicScreen> {
       }
       return naturalCompare(a, b);
     });
-    final visible = topics
-        .where((t) => normalized(t).contains(normalized(query)))
-        .toList();
     Future<void> open(String topic, List<Question> items) async {
       if (items.isEmpty) {
         Navigator.push(
           context,
           MaterialPageRoute(
             builder: (_) => Scaffold(
-              appBar: AppBar(title: Text(topic)),
+              appBar: StudyAppBar(title: Text(topic)),
               body: const SafeArea(
                 child: LearningEmpty(
                   message: 'No questions available for this topic yet.',
@@ -201,95 +183,54 @@ class _SyllabusTopicScreenState extends State<SyllabusTopicScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: Text(widget.subject)),
+      appBar: StudyAppBar(title: Text(widget.subject)),
       body: SafeArea(
-        child: Column(
+        child: PinnedStudyList(
+          onRefresh: () async {
+            await widget.session.load();
+            if (mounted) setState(() {});
+          },
+          pinThreshold: double.infinity,
+          header: const [],
           children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: TextField(
-                onChanged: (v) => setState(() => query = v),
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search),
-                  hintText: 'Search topics',
-                ),
-              ),
+            StudyProgressOverview(attempted: count, total: questions.length),
+            const SizedBox(height: 22),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(child: Text('Topics', style: Theme.of(context).textTheme.titleLarge)),
+                Text('${topics.length} topics', style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                )),
+              ],
             ),
-            Expanded(
-              child: RefreshIndicator(
-                onRefresh: () async {
-                  await widget.session.load();
-                  if (mounted) setState(() {});
-                },
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '$count of ${questions.length} questions attempted',
-                          ),
-                          const SizedBox(height: 10),
-                          LinearProgressIndicator(
-                            value: questions.isEmpty
-                                ? 0.0
-                                : count / questions.length,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Select topic',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const SizedBox(height: 12),
-                    if (visible.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Text('No matching topics available.'),
-                      ),
-                    for (final topic in visible)
-                      Builder(
-                        builder: (context) {
-                          final items = questions
-                              .where(
-                                (q) => normalized(q.topic) == normalized(topic),
-                              )
-                              .toList();
-                          final i = syllabusIndex(topic);
-                          return LearningRow(
-                            leading: Text(
-                              '${i >= 0 && isPolity
-                                      ? (i < 39 ? i + 1 : i + 3)
-                                      : isPolity
-                                      ? 52 + topics.where((t) => syllabusIndex(t) < 0).toList().indexOf(topic)
-                                      : topics.indexOf(topic) + 1}'
-                                  .padLeft(2, '0'),
-                            ),
-                            title: topic,
-                            subtitle:
-                                '${items.length} questions · ${items.where((q) => attempted.contains(q.id)).length} attempted',
-                            onTap: () => open(topic, items),
-                          );
-                        },
-                      ),
-                    if (query.isEmpty && questions.any((q) => q.topic.isEmpty))
-                      LearningRow(
-                        title: 'Uncategorized questions',
-                        onTap: () => open(
-                          'Uncategorized questions',
-                          questions.where((q) => q.topic.isEmpty).toList(),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
+            const SizedBox(height: 12),
+            if (topics.isEmpty && !questions.any((q) => q.topic.isEmpty))
+              const LearningEmpty(message: 'No topics available.'),
+            StudyTopicGroup(rows: [
+              for (final topic in topics)
+                Builder(builder: (context) {
+                  final items = questions.where(
+                    (q) => normalized(q.topic) == normalized(topic),
+                  ).toList();
+                  return StudyTopicRow(
+                    title: topic,
+                    total: items.length,
+                    attempted: items.where((q) => attempted.contains(q.id)).length,
+                    onTap: () => open(topic, items),
+                  );
+                }),
+              if (questions.any((q) => q.topic.isEmpty))
+                Builder(builder: (context) {
+                  final items = questions.where((q) => q.topic.isEmpty).toList();
+                  return StudyTopicRow(
+                    title: 'Uncategorized questions',
+                    total: items.length,
+                    attempted: items.where((q) => attempted.contains(q.id)).length,
+                    onTap: () => open('Uncategorized questions', items),
+                  );
+                }),
+            ]),
           ],
         ),
       ),

@@ -14,13 +14,22 @@ import 'package:supabase_flutter/supabase_flutter.dart'
 import 'config/supabase_config.dart';
 import 'services/supabase_service.dart';
 import 'theme/app_theme.dart';
+import 'core/design/app_scroll_behavior.dart';
+import 'core/design/theme_preference.dart';
+import 'widgets/study_app_bar.dart';
 import 'models/session.dart';
 import 'screens/auth_screen.dart';
 import 'screens/home_screen.dart';
-import 'screens/category_screen.dart';
+import 'screens/subscription_screen.dart';
+import 'screens/all_questions_screen.dart';
+import 'screens/year_subject_screen.dart';
+import 'screens/pdf_library_screen.dart';
+import 'screens/daily_test_screen.dart';
+import 'screens/question_papers_screen.dart';
+import 'widgets/learning_grid.dart';
+import 'widgets/study_navigation.dart';
 import 'screens/progress_screen.dart';
 import 'screens/profile_screen.dart';
-import 'screens/resource_preview_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -46,15 +55,21 @@ class UPSCApp extends ConsumerStatefulWidget {
 
 class _UPSCAppState extends ConsumerState<UPSCApp> {
   late final GoRouter router;
-  late bool dark;
+  late final ThemePreference themePreference;
+  bool _authOperationInProgress = false;
   late final StreamSubscription<AuthState> authSubscription;
   @override
   void initState() {
     super.initState();
-    dark = widget.prefs.getBool('dark_theme') ?? true;
+    themePreference = ThemePreference(widget.prefs);
     router = GoRouter(
       initialLocation: '/',
       redirect: (context, state) {
+        // Hold the auth route during signup/verification so an unexpected
+        // auto-confirmed session cannot prematurely redirect to the dashboard.
+        if (_authOperationInProgress) {
+          return state.matchedLocation == '/login' ? null : '/login';
+        }
         final signedIn = SupabaseService.client.auth.currentSession != null;
         if (!signedIn && state.matchedLocation != '/login') return '/login';
         if (signedIn && state.matchedLocation == '/login') return '/';
@@ -63,23 +78,25 @@ class _UPSCAppState extends ConsumerState<UPSCApp> {
       routes: [
         GoRoute(
           path: '/login',
-          builder: (context, state) => const AuthScreen(),
+          builder: (context, state) => AuthScreen(
+            onAuthBusy: _authBusy,
+            onThemeChanged: themePreference.select,
+          ),
         ),
         GoRoute(
           path: '/',
           builder: (context, state) {
             final user = SupabaseService.client.auth.currentUser;
             return user == null
-                ? const AuthScreen()
+                ? AuthScreen(
+                    onAuthBusy: _authBusy,
+                    onThemeChanged: themePreference.select,
+                  )
                 : AppShell(
                     key: ValueKey(user.id),
                     userId: user.id,
-                    dark: dark,
-                    onTheme: (value) {
-                      setState(() => dark = value);
-                      router.refresh();
-                      unawaited(widget.prefs.setBool('dark_theme', value));
-                    },
+                    dark: themePreference.value,
+                    onTheme: themePreference.select,
                   );
           },
         ),
@@ -93,9 +110,16 @@ class _UPSCAppState extends ConsumerState<UPSCApp> {
     );
   }
 
+  void _authBusy(bool busy) {
+    if (!mounted) return;
+    _authOperationInProgress = busy;
+    router.refresh();
+  }
+
   @override
   void dispose() {
     authSubscription.cancel();
+    themePreference.dispose();
     router.dispose();
     super.dispose();
   }
@@ -103,13 +127,17 @@ class _UPSCAppState extends ConsumerState<UPSCApp> {
   @override
   Widget build(BuildContext context) {
     ref.watch(authProvider);
-    return MaterialApp.router(
-      debugShowCheckedModeBanner: false,
-      title: 'MPSC PYQ Mantra',
-      theme: appTheme,
-      darkTheme: darkAppTheme,
-      themeMode: dark ? ThemeMode.dark : ThemeMode.light,
-      routerConfig: router,
+    return ValueListenableBuilder<bool>(
+      valueListenable: themePreference,
+      builder: (context, dark, _) => MaterialApp.router(
+        debugShowCheckedModeBanner: false,
+        title: 'MPSC PYQ Mantra',
+        theme: appTheme,
+        darkTheme: darkAppTheme,
+        themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+        routerConfig: router,
+        scrollBehavior: const StudyScrollBehavior(),
+      ),
     );
   }
 }
@@ -131,128 +159,132 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   late final PracticeSession session;
   int index = 0;
+  final Set<int> _visitedTabs = {0};
   @override
   void initState() {
     super.initState();
+    HomeNavigation.revision.addListener(_selectHome);
     session = PracticeSession(widget.userId);
     session.load();
   }
 
+  void _selectHome() {
+    if (mounted && index != 0) setState(() => index = 0);
+  }
+
   @override
   void dispose() {
+    HomeNavigation.revision.removeListener(_selectHome);
     session.dispose();
     super.dispose();
+  }
+
+  void _selectTab(int value) {
+    setState(() {
+      index = value;
+      _visitedTabs.add(value);
+    });
+  }
+
+  void _openProfile() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: StudyAppBar(title: const Text('My profile')),
+          body: ProfileScreen(
+            session: session,
+            dark: Theme.of(context).brightness == Brightness.dark,
+            onTheme: widget.onTheme,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openDestination(StudyDestination destination) {
+    switch (destination) {
+      case StudyDestination.home:
+        _selectTab(0);
+        break;
+      case StudyDestination.practice:
+        _selectTab(1);
+        break;
+      case StudyDestination.material:
+        _selectTab(2);
+        break;
+      case StudyDestination.progress:
+        _selectTab(3);
+        break;
+      case StudyDestination.dailyTests:
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => DailyTestScreen(session: session)),
+        );
+        break;
+      case StudyDestination.bookmarks:
+      case StudyDestination.mistakes:
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => LibraryScreen(
+              session: session,
+              mode: destination == StudyDestination.bookmarks
+                  ? 'Bookmarks'
+                  : 'Incorrect questions',
+            ),
+          ),
+        );
+        break;
+      case StudyDestination.profile:
+        _openProfile();
+        break;
+      case StudyDestination.subscription:
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => SubscriptionScreen(
+              userId: session.userId,
+              refreshContent: session.load,
+            ),
+          ),
+        );
+        break;
+    }
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: session,
     builder: (context, _) => Scaffold(
-      drawer: Drawer(
-        child: SafeArea(
-          child: ListView(
-            padding: EdgeInsets.zero,
-            children: [
-              UserAccountsDrawerHeader(
-                accountName: const Text('Student Profile'),
-                accountEmail: Text(
-                  SupabaseService.client.auth.currentUser?.email ?? '',
-                ),
-                currentAccountPicture: const CircleAvatar(
-                  child: Icon(Icons.person_outline),
-                ),
-              ),
-              for (final item in [
-                ('Home', Icons.home_outlined),
-                ('Subscriptions', Icons.workspace_premium_outlined),
-                ('Profile', Icons.person_outline),
-                ('App Settings', Icons.settings_outlined),
-                ('Free Material', Icons.menu_book_outlined),
-                ('Practice', Icons.layers_outlined),
-                ('Bookmarks', Icons.bookmark_outline),
-                ('Revise Mistakes', Icons.refresh),
-                ('Share App', Icons.share_outlined),
-                ('Chat', Icons.chat_bubble_outline),
-                ('Rate App', Icons.star_outline),
-                ('Telegram', Icons.send_outlined),
-                ('Instagram', Icons.camera_alt_outlined),
-              ])
-                ListTile(
-                  leading: Icon(item.$2),
-                  title: Text(item.$1),
-                  onTap: () {
-                    Navigator.pop(context);
-                    if (item.$1 == 'Home') {
-                      setState(() => index = 0);
-                    } else if (item.$1 == 'Profile' ||
-                        item.$1 == 'App Settings') {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => Scaffold(
-                            appBar: AppBar(title: Text(item.$1)),
-                            body: ProfileScreen(
-                              session: session,
-                              dark: widget.dark,
-                              onTheme: widget.onTheme,
-                            ),
-                          ),
-                        ),
-                      );
-                    } else if (item.$1 == 'Practice' ||
-                        item.$1 == 'Bookmarks' ||
-                        item.$1 == 'Revise Mistakes') {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => item.$1 == 'Practice'
-                              ? Scaffold(
-                                  appBar: AppBar(title: const Text('Practice')),
-                                  body: _PracticeHub(session: session),
-                                )
-                              : LibraryScreen(
-                                  session: session,
-                                  mode: item.$1 == 'Bookmarks'
-                                      ? 'Bookmarks'
-                                      : 'Incorrect questions',
-                                ),
-                        ),
-                      );
-                    } else {
-                      openUiPreview(context, item.$1);
-                    }
-                  },
-                ),
-            ],
-          ),
-        ),
+      drawer: StudyDrawer(
+        email: SupabaseService.client.auth.currentUser?.email ?? '',
+        premium: session.premium,
+        membershipLoading: session.loading,
+        dark: Theme.of(context).brightness == Brightness.dark,
+        selectedTab: index,
+        onDestination: _openDestination,
+        onThemeChanged: widget.onTheme,
       ),
       appBar: AppBar(
         title: Text(
-          ['MPSC PYQ Mantra', 'Downloads', 'Syllabus', 'Progress'][index],
+          [
+            'MPSC PYQ Mantra',
+            'Practice',
+            session.displayTitles.section('study_material', 'Study Material'),
+            'Progress',
+          ][index],
         ),
         actions: [
           IconButton(
             tooltip: 'My profile',
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => Scaffold(
-                  appBar: AppBar(title: const Text('My profile')),
-                  body: ProfileScreen(
-                    session: session,
-                    dark: widget.dark,
-                    onTheme: widget.onTheme,
-                  ),
-                ),
-              ),
-            ),
+            onPressed: _openProfile,
             icon: const CircleAvatar(
               radius: 17,
               child: Icon(Icons.person_outline, size: 20),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
         ],
       ),
       body: SafeArea(
@@ -260,8 +292,18 @@ class _AppShellState extends State<AppShell> {
           index: index,
           children: [
             HomeScreen(session: session),
-            const ResourcePreviewScreen(downloads: true),
-            const ResourcePreviewScreen(downloads: false),
+            _PracticeHub(session: session),
+            if (_visitedTabs.contains(2))
+              PdfLibraryScreen(
+                userId: session.userId,
+                embedded: true,
+                screenTitle: session.displayTitles.section(
+                  'study_material',
+                  'Study Material',
+                ),
+              )
+            else
+              const SizedBox.shrink(),
             session.loading
                 ? const LoadingSkeleton()
                 : session.error != null
@@ -275,9 +317,9 @@ class _AppShellState extends State<AppShell> {
           ],
         ),
       ),
-      bottomNavigationBar: _BottomNav(
+      bottomNavigationBar: StudyBottomNavigation(
         index: index,
-        onSelect: (i) => setState(() => index = i),
+        onSelect: _selectTab,
       ),
     ),
   );
@@ -286,129 +328,72 @@ class _AppShellState extends State<AppShell> {
 class _PracticeHub extends StatelessWidget {
   final PracticeSession session;
   const _PracticeHub({required this.session});
-  @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(20),
-    children: [
-      Text(
-        'Choose your practice',
-        style: Theme.of(context).textTheme.headlineSmall,
-      ),
-      const SizedBox(height: 16),
-      for (final item in [
-        'All questions',
-        'Subject wise',
-        'Year wise',
-        'Bookmarks',
-        'Incorrect questions',
-        'Attempt history',
-      ])
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.auto_stories_outlined),
-            title: Text(item),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => item == 'Subject wise' || item == 'Year wise'
-                    ? CategoryScreen(
-                        byYear: item == 'Year wise',
-                        session: session,
-                      )
-                    : LibraryScreen(session: session, mode: item),
-              ),
-            ),
-          ),
-        ),
-    ],
-  );
-}
 
-class _BottomNav extends StatelessWidget {
-  final int index;
-  final ValueChanged<int> onSelect;
-  const _BottomNav({required this.index, required this.onSelect});
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final background = dark ? const Color(0xFF0B101B) : const Color(0xFFE8EDF7);
-    final active = dark ? const Color(0xFFA5B4FC) : theme.colorScheme.primary;
-    return Material(
-      color: background,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(
-              color: dark ? const Color(0xFF263145) : const Color(0xFFDCE2EC),
+    void open(Widget screen) =>
+        Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          children: [
+            LearningRow(
+              leading: const Icon(Icons.quiz_outlined),
+              title: 'All Questions',
+              subtitle: 'Browse and practise available questions',
+              onTap: () => open(LibraryScreen(session: session)),
             ),
-          ),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Row(
-            children: [
-              for (final (i, item) in [
-                (Icons.home_outlined, 'Home'),
-                (Icons.download_outlined, 'Downloads'),
-                (Icons.book_outlined, 'Syllabus'),
-                (Icons.bar_chart_outlined, 'Progress'),
-              ].indexed)
-                Expanded(
-                  child: Semantics(
-                    selected: index == i,
-                    button: true,
-                    child: InkWell(
-                      onTap: () => onSelect(i),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 10,
-                          horizontal: 2,
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              item.$1,
-                              size: 24,
-                              color: index == i
-                                  ? active
-                                  : theme.colorScheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              item.$2,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: index == i
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                                color: index == i
-                                    ? active
-                                    : theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            AnimatedContainer(
-                              duration: const Duration(milliseconds: 180),
-                              width: 20,
-                              height: 3,
-                              decoration: BoxDecoration(
-                                color: index == i ? active : Colors.transparent,
-                                borderRadius: BorderRadius.circular(3),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
+            LearningRow(
+              leading: const Icon(Icons.menu_book_outlined),
+              title: 'Subject Wise',
+              subtitle: 'Subject and topic-wise practice',
+              onTap: () => open(AllQuestionsScreen(session: session)),
+            ),
+            LearningRow(
+              leading: const Icon(Icons.calendar_month_outlined),
+              title: 'Year & Subject Wise',
+              subtitle: 'Browse previous-year questions',
+              onTap: () => open(YearSubjectScreen(session: session)),
+            ),
+            LearningRow(
+              leading: const Icon(Icons.assignment_outlined),
+              title: 'Daily Test',
+              subtitle: 'Scheduled tests and your results',
+              onTap: () => open(DailyTestScreen(session: session)),
+            ),
+            LearningRow(
+              leading: const Icon(Icons.description_outlined),
+              title: 'Question Papers',
+              subtitle: 'Timed paper practice',
+              onTap: () => open(QuestionPapersScreen(session: session)),
+            ),
+            const SizedBox(height: 18),
+            Text('Your library', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 10),
+            LearningRow(
+              leading: const Icon(Icons.bookmark_outline),
+              title: 'Bookmarks',
+              onTap: () =>
+                  open(LibraryScreen(session: session, mode: 'Bookmarks')),
+            ),
+            LearningRow(
+              leading: const Icon(Icons.refresh_rounded),
+              title: 'Revise Mistakes',
+              onTap: () => open(
+                LibraryScreen(session: session, mode: 'Incorrect questions'),
+              ),
+            ),
+            LearningRow(
+              leading: const Icon(Icons.history),
+              title: 'Attempt History',
+              onTap: () => open(
+                LibraryScreen(session: session, mode: 'Attempt history'),
+              ),
+            ),
+          ],
         ),
       ),
     );

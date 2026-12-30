@@ -1,9 +1,11 @@
+import '../widgets/study_app_bar.dart';
 import '../core/utils/natural_sort.dart';
 
 import 'package:flutter/material.dart';
 
 import '../models/session.dart';
 import 'practice_screen.dart';
+import '../widgets/learning_grid.dart';
 
 class CategoryScreen extends StatelessWidget {
   final bool byYear;
@@ -24,21 +26,17 @@ class CategoryScreen extends StatelessWidget {
             ..sort((a, b) => naturalCompare(b, a)))
         : session.subjects;
     return Scaffold(
-      appBar: AppBar(title: Text(byYear ? 'Exam years' : 'Subjects')),
+      appBar: StudyAppBar(title: Text(byYear ? 'Exam years' : 'Subjects')),
       body: labels.isEmpty
           ? const Center(child: Text('No dated questions yet'))
           : ListView(
               padding: const EdgeInsets.all(16),
               children: labels
                   .map(
-                    (label) => Card(
-                      child: ListTile(
-                        leading: const Icon(Icons.auto_stories_outlined),
-                        title: Text(label),
-                        subtitle: Text(
-                          '${session.questions.where((q) => (byYear ? q.year.toString() : q.subject) == label).length} questions',
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
+                    (label) => LearningRow(
+                        leading: Icon(byYear ? Icons.calendar_today_outlined : Icons.auto_stories_outlined),
+                        title: label,
+                        subtitle: '${session.questions.where((q) => (byYear ? q.year.toString() : q.subject) == label).length} questions',
                         onTap: () {
                           if (byYear) {
                             final items = session.questions
@@ -68,7 +66,6 @@ class CategoryScreen extends StatelessWidget {
                             );
                           }
                         },
-                      ),
                     ),
                   )
                   .toList(),
@@ -94,7 +91,7 @@ class _TopicScreen extends StatelessWidget {
             .toList()
           ..sort(naturalCompare);
     return Scaffold(
-      appBar: AppBar(title: Text(subject)),
+      appBar: StudyAppBar(title: Text(subject)),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
@@ -104,15 +101,10 @@ class _TopicScreen extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           for (final topic in ['', ...topics])
-            Card(
-              child: ListTile(
-                contentPadding: const EdgeInsets.all(16),
+            LearningRow(
                 leading: const Icon(Icons.menu_book_outlined),
-                title: Text(topic.isEmpty ? 'All topics' : topic),
-                subtitle: Text(
-                  '${questions.where((q) => topic.isEmpty || q.topic == topic).length} questions',
-                ),
-                trailing: const Icon(Icons.chevron_right),
+                title: topic.isEmpty ? 'All topics' : topic,
+                subtitle: '${questions.where((q) => topic.isEmpty || q.topic == topic).length} questions',
                 onTap: () {
                   final items = questions
                       .where((q) => topic.isEmpty || q.topic == topic)
@@ -128,7 +120,6 @@ class _TopicScreen extends StatelessWidget {
                     ),
                   );
                 },
-              ),
             ),
         ],
       ),

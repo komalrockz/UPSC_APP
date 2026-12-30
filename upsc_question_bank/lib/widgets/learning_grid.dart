@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'pinned_study_list.dart';
 
 class LearningRow extends StatelessWidget {
   final String title;
@@ -13,70 +14,95 @@ class LearningRow extends StatelessWidget {
     required this.onTap,
   });
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-        leading: leading,
-        title: Text(title, style: Theme.of(context).textTheme.titleMedium),
-        subtitle: subtitle == null ? null : Text(subtitle!),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: onTap,
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Material(
+        color: colors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.42)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 62),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  if (leading != null) ...[
+                    SizedBox(
+                      width: 38, height: 38,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: colors.primary.withValues(alpha: 0.09),
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: IconTheme.merge(
+                          data: IconThemeData(color: colors.primary, size: 20),
+                          child: Center(child: leading),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: theme.textTheme.titleMedium?.copyWith(height: 1.35)),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 4),
+                        Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant, height: 1.45,
+                        )),
+                      ],
+                    ],
+                  )),
+                  const SizedBox(width: 8),
+                  Icon(Icons.chevron_right_rounded, color: colors.onSurfaceVariant, size: 20),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
-      const Divider(height: 1),
-    ],
-  );
+    );
+  }
 }
 
-class SubjectList extends StatefulWidget {
+class SubjectList extends StatelessWidget {
   final List<String> subjects;
   final ValueChanged<String> onSelect;
+  final Future<void> Function()? onRefresh;
   const SubjectList({
     super.key,
     required this.subjects,
     required this.onSelect,
+    this.onRefresh,
   });
   @override
-  State<SubjectList> createState() => _SubjectListState();
-}
-
-class _SubjectListState extends State<SubjectList> {
-  String query = '';
-  @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Column(
+    return PinnedStudyList(
+      onRefresh: onRefresh,
+      header: [
+        Text('Subjects', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 4),
+        Text('${subjects.length} subjects', style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        )),
+      ],
       children: [
-        TextField(
-          onChanged: (value) => setState(() => query = value),
-          decoration: const InputDecoration(
-            prefixIcon: Icon(Icons.search),
-            hintText: 'Search subjects',
-          ),
-        ),
-        const SizedBox(height: 12),
-        if (!widget.subjects.any(
-          (s) => s.toLowerCase().contains(query.trim().toLowerCase()),
-        ))
-          const LearningEmpty(message: 'No matching subjects.'),
-        for (final subject in widget.subjects)
-          if (subject.toLowerCase().contains(query.trim().toLowerCase()))
+        if (subjects.isEmpty)
+          const LearningEmpty(message: 'No subjects available.'),
+        for (final subject in subjects)
             LearningRow(
               title: subject,
-              leading: Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(
-                  subjectIcons[widget.subjects.indexOf(subject) %
-                      subjectIcons.length],
-                  color: colors.primary,
-                ),
-              ),
-              onTap: () => widget.onSelect(subject),
+              leading: Icon(subjectIcons[subjects.indexOf(subject) % subjectIcons.length]),
+              onTap: () => onSelect(subject),
             ),
       ],
     );
@@ -91,7 +117,7 @@ class YearSelector extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     children: [
       for (final year in years)
-        LearningRow(title: '$year', onTap: () => onSelect(year)),
+        LearningRow(leading: const Icon(Icons.calendar_today_outlined), title: '$year', onTap: () => onSelect(year)),
     ],
   );
 }

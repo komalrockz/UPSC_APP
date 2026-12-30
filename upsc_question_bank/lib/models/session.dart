@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 
 import '../services/supabase_service.dart';
 import 'question.dart';
+import 'display_titles.dart';
+import 'dashboard_sections.dart';
 
 class AnswerResult {
   final int selected, correct;
@@ -20,6 +22,35 @@ class AnswerResult {
 class PracticeSession extends ChangeNotifier {
   final String userId;
   PracticeSession(this.userId);
+  String subscriptionBannerTitle = 'Subscribe Now';
+  String subscriptionBannerMessage = 'Unlock your full preparation potential';
+  DisplayTitles displayTitles = const DisplayTitles.empty();
+  DashboardSections dashboardSections = const DashboardSections.defaults();
+
+  String subjectTitle(String canonical, [String? id]) {
+    if (id == null) {
+      for (final row in subjectCatalog) {
+        if (row['name'] == canonical) { id = row['id'] as String?; break; }
+      }
+    }
+    return displayTitles.label('subject', id, canonical);
+  }
+
+  String topicTitle(String canonical, {String? id, String? subject}) {
+    if (id == null && subject != null) {
+      final ids = subjectCatalog.where((r) => r['name'] == subject).map((r) => r['id']).toSet();
+      for (final row in topicCatalog) {
+        if (row['name'] == canonical && ids.contains(row['subject_id'])) {
+          id = row['id'] as String?; break;
+        }
+      }
+    }
+    return displayTitles.label('topic', id, canonical);
+  }
+
+  String examTitle(ExamOccurrence exam) =>
+      displayTitles.label('exam', exam.id, exam.name);
+
   final answers = <String, AnswerResult>{};
   final bookmarks = <String>{};
   List<Question> questions = [];
@@ -27,7 +58,15 @@ class PracticeSession extends ChangeNotifier {
   List<Map<String, dynamic>> subjectCatalog = [],
       topicCatalog = [],
       examCatalog = [];
-  bool _refreshing = false;
+  Future<void>? _inFlight;
+  final Stopwatch _cacheAge = Stopwatch();
+  static const cacheLifetime = Duration(seconds: 60);
+
+  bool get hasFreshData => _cacheAge.isRunning &&
+      _cacheAge.elapsed < cacheLifetime && error == null;
+
+  // Navigation may reuse a recent snapshot; explicit refresh always reloads.
+  Future<void> ensureLoaded() => load(force: false);
   int total = 0, correct = 0, today = 0;
   final history = <Map<String, dynamic>>[];
   Future<List<Map<String, dynamic>>> _pages(
@@ -88,25 +127,70 @@ class PracticeSession extends ChangeNotifier {
     }
   }
 
-  Future<void> load() async {
-    if (_refreshing || busy) return;
-    _refreshing = true;
+  Future<void> load({bool force = true}) {
+    if (_disposed) return Future<void>.value();
+    final pending = _inFlight;
+    if (pending != null) return pending;
+    if (busy || (!force && hasFreshData)) return Future<void>.value();
+    final request = Future<void>.microtask(_loadSnapshot);
+    _inFlight = request;
     loading = true;
     error = null;
     emit();
+    return request;
+  }
+
+  Future<void> _loadSnapshot() async {
     try {
       checkUser();
       final c = SupabaseService.client;
-      final subjectRows = await _pages(
+      // Optional labels never prevent the core question bank from loading.
+      try {
+        final titleRows = await _pages(
+          (a,b) async => await c.from('app_display_titles')
+              .select('kind,item_key,title').order('kind').order('item_key').range(a,b),
+        );
+        checkUser();
+        displayTitles = DisplayTitles.fromRows(titleRows);
+      } catch (e) {
+        debugPrint('Display title refresh failed; retaining last known titles.');
+      }
+      checkUser();
+      try {
+        final dashboardRows = await _pages(
+          (a,b) async => await c.from('app_dashboard_sections')
+              .select('section_key,sort_order,is_visible').order('section_key').range(a,b),
+        );
+        checkUser();
+        dashboardSections = DashboardSections.fromRows(dashboardRows);
+      } catch (e) {
+        debugPrint('Dashboard layout refresh failed; retaining last known layout.');
+      }
+      checkUser();
+      // Optional subscription presentation: an unavailable migration must not
+      // stop the existing question bank from loading.
+      try {
+        final result = await c.rpc('subscription_student_v43');
+        checkUser();
+        final banner = (result as Map)['banner'] as Map?;
+        if (banner != null) {
+          subscriptionBannerTitle = banner['title'] as String;
+          subscriptionBannerMessage = banner['message'] as String;
+        }
+      } catch (_) {
+        debugPrint('Subscription banner unavailable; using existing text.');
+      }
+      checkUser();
+      final subjectFuture = _pages(
         (a, b) async => await c
             .from('subjects')
-            .select('id,name')
+            .select('id,name,slug')
             .eq('is_active', true)
             .order('sort_order')
             .order('id')
             .range(a, b),
       );
-      final topicRows = await _pages(
+      final topicFuture = _pages(
         (a, b) async => await c
             .from('topics')
             .select('id,name,subject_id')
@@ -115,7 +199,7 @@ class PracticeSession extends ChangeNotifier {
             .order('id')
             .range(a, b),
       );
-      final examRows = await _pages(
+      final examFuture = _pages(
         (a, b) async => await c
             .from('examination_subjects')
             .select(
@@ -125,17 +209,17 @@ class PracticeSession extends ChangeNotifier {
             .order('examination_id')
             .range(a, b),
       );
-      final rows = await _pages(
+      final questionFuture = _pages(
         (a, b) async => await c
             .from('questions')
             .select(
-              'id, question_text, exam_year, difficulty, is_premium, subjects!inner(name), topics!questions_topic_subject_fk(name), question_options(id, option_text, option_order), question_exam_links(examinations(id,name,exam_year,is_demo))',
+              'id, question_text, exam_year, difficulty, is_premium, subjects!inner(id,name), topics!questions_topic_subject_fk(id,name), question_options(id, option_text, option_order), question_exam_links(examinations(id,name,exam_year,is_demo))',
             )
             .eq('status', 'published')
             .order('id')
             .range(a, b),
       );
-      final saved = await _pages(
+      final savedFuture = _pages(
         (a, b) async => await c
             .from('bookmarks')
             .select('question_id')
@@ -143,7 +227,7 @@ class PracticeSession extends ChangeNotifier {
             .order('question_id')
             .range(a, b),
       );
-      final attempts = await _pages(
+      final attemptsFuture = _pages(
         (a, b) async => await c
             .from('attempts')
             .select('id, question_id, is_correct, attempted_at')
@@ -153,14 +237,25 @@ class PracticeSession extends ChangeNotifier {
             .range(a, b),
       );
       final now = DateTime.now().toUtc().toIso8601String();
-      final entitlements = await c
+      final entitlementFuture = (() async => await c
           .from('subscriptions')
           .select('id')
           .eq('user_id', userId)
           .eq('status', 'active')
           .lte('starts_at', now)
           .gt('expires_at', now)
-          .limit(1);
+          .limit(1))();
+      final datasets = await Future.wait<dynamic>([
+        subjectFuture, topicFuture, examFuture, questionFuture,
+        savedFuture, attemptsFuture, entitlementFuture,
+      ]);
+      final subjectRows = datasets[0] as List<Map<String, dynamic>>;
+      final topicRows = datasets[1] as List<Map<String, dynamic>>;
+      final examRows = datasets[2] as List<Map<String, dynamic>>;
+      final rows = datasets[3] as List<Map<String, dynamic>>;
+      final saved = datasets[4] as List<Map<String, dynamic>>;
+      final attempts = datasets[5] as List<Map<String, dynamic>>;
+      final entitlements = datasets[6] as List;
       checkUser();
       subjectCatalog = subjectRows;
       topicCatalog = topicRows;
@@ -176,20 +271,23 @@ class PracticeSession extends ChangeNotifier {
         ..addAll(attempts);
       updateStats();
       premium = entitlements.isNotEmpty;
+      _cacheAge
+        ..reset()
+        ..start();
     } catch (e, stackTrace) {
       debugPrint('DATA LOAD ERROR: $e');
       debugPrintStack(stackTrace: stackTrace);
 
       error = 'Unable to load your data: $e';
     } finally {
-      _refreshing = false;
+      _inFlight = null;
       loading = false;
       emit();
     }
   }
 
   Future<void> answer(Question q, int index) async {
-    if (busy || answers.containsKey(q.id)) return;
+    if (busy || loading || answers.containsKey(q.id)) return;
     checkUser();
     busy = true;
     emit();
@@ -220,7 +318,7 @@ class PracticeSession extends ChangeNotifier {
   }
 
   Future<void> toggle(String id) async {
-    if (busy) return;
+    if (busy || loading) return;
     checkUser();
     busy = true;
     emit();

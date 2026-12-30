@@ -1,3 +1,5 @@
+import '../widgets/study_app_bar.dart';
+import '../widgets/pinned_study_list.dart';
 import '../core/utils/natural_sort.dart';
 
 import 'package:flutter/material.dart';
@@ -61,7 +63,7 @@ class YearSubjectScreen extends StatelessWidget {
         ),
       );
       return Scaffold(
-        appBar: AppBar(
+        appBar: StudyAppBar(
           title: Text(
             subject == null
                 ? 'Year & Subject Wise'
@@ -78,77 +80,72 @@ class YearSubjectScreen extends StatelessWidget {
                   message: 'Could not load questions. Check your connection and retry.',
                   retry: session.load,
                 )
-              : RefreshIndicator(
+              : subject == null
+              ? SubjectList(
+                  subjects: session.subjects,
+                  onSelect: (s) => open(s, null),
                   onRefresh: session.load,
-                  child: ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.all(16),
-                    children: [
-                      Text(
-                        subject == null
-                            ? 'Select subject'
-                            : year == null
-                            ? 'Select year'
-                            : 'Select test',
-                        style: Theme.of(context).textTheme.titleLarge,
+                )
+              : PinnedStudyList(
+                  onRefresh: session.load,
+                  header: [
+                    Text(
+                      year == null ? 'Select year' : 'Select test',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  children: [
+                    if (subject != null && year == null && yearList.isEmpty)
+                      const LearningEmpty(
+                        message: 'No tests assigned to this subject yet.',
                       ),
-                      const SizedBox(height: 12),
-                      if (subject == null)
-                        SubjectList(
-                          subjects: session.subjects,
-                          onSelect: (s) => open(s, null),
-                        ),
-                      if (subject != null && year == null && yearList.isEmpty)
-                        const LearningEmpty(
-                          message: 'No tests assigned to this subject yet.',
-                        ),
-                      if (subject != null && year == null)
-                        YearSelector(
-                          years: yearList,
-                          onSelect: (y) => open(subject!, y),
-                        ),
-                      if (year != null && ordered.isEmpty)
-                        const LearningEmpty(
-                          message:
-                              'No tests assigned to this subject and year yet.',
-                        ),
-                      if (year != null)
-                        for (final e in ordered)
-                          Builder(
-                            builder: (context) {
-                              final questions = items
-                                  .where(
-                                    (q) =>
-                                        q.examinations.any((x) => x.id == e.id),
-                                  )
-                                  .toList();
-                              return LearningRow(
-                                leading: const Icon(Icons.description_outlined),
-                                title: e.name,
-                                subtitle:
-                                    '${questions.length} available questions${e.demo ? ' · Demo practice (not PYQ)' : ''}',
-                                onTap: () {
-                                  for (final q in questions) {
-                                    session.answers.remove(q.id);
-                                  }
-                                  Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => PracticeScreen(
-                                        items: questions,
-                                        session: session,
-                                        topicMode: true,
-                                        topicTitle:
-                                            '${e.name} ${e.year}${e.demo ? ' · Demo' : ''}',
-                                      ),
+                    if (subject != null && year == null)
+                      YearSelector(
+                        years: yearList,
+                        onSelect: (y) => open(subject!, y),
+                      ),
+                    if (year != null && ordered.isEmpty)
+                      const LearningEmpty(
+                        message:
+                            'No tests assigned to this subject and year yet.',
+                      ),
+                    if (year != null)
+                      for (final e in ordered)
+                        Builder(
+                          builder: (context) {
+                            final questions = items
+                                .where(
+                                  (q) =>
+                                      q.examinations.any((x) => x.id == e.id),
+                                )
+                                .toList();
+                            return LearningRow(
+                              leading: const Icon(Icons.description_outlined),
+                              title: e.name,
+                              subtitle:
+                                  '${questions.length} available questions${e.demo ? ' · Demo practice (not PYQ)' : ''}',
+                              onTap: () {
+                                for (final q in questions) {
+                                  session.answers.remove(q.id);
+                                }
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => PracticeScreen(
+                                      items: questions,
+                                      session: session,
+                                      topicMode: true,
+                                      topicTitle:
+                                          '${e.name} ${e.year}${e.demo ? ' · Demo' : ''}',
                                     ),
-                                  );
-                                },
-                              );
-                            },
-                          ),
-                    ],
-                  ),
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                  ],
                 ),
         ),
       );

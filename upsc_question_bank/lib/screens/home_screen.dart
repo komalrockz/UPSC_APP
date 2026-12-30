@@ -1,18 +1,26 @@
+import '../widgets/study_app_bar.dart';
+
 import 'package:flutter/material.dart';
 
 import '../models/session.dart';
+import '../models/dashboard_sections.dart';
 import '../widgets/dashboard_tile.dart';
 import '../core/design/responsive_layout.dart';
 import '../widgets/responsive_banner.dart';
 import 'all_questions_screen.dart';
 import 'year_subject_screen.dart';
 import 'pdf_library_screen.dart';
+import 'combined_screen.dart';
+import 'question_papers_screen.dart';
+import 'rajyaseva_screen.dart';
+import 'daily_test_screen.dart';
+import 'subscription_screen.dart';
 
 void openUiPreview(BuildContext context, String title) {
   Navigator.of(context).push(
     MaterialPageRoute(
       builder: (_) => Scaffold(
-        appBar: AppBar(title: Text(title)),
+        appBar: StudyAppBar(title: Text(title)),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -64,7 +72,7 @@ class HomeScreen extends StatelessWidget {
       ('Study Material', Icons.auto_stories_outlined, const Color(0xFF93C5FD)),
       ('Current Affairs', Icons.newspaper_outlined, const Color(0xFF5EEAD4)),
     ];
-    const labels = [
+    const fallbackLabels = [
       'All\nQuestions',
       'Year &\nSubject Wise',
       'Combined\nPrelims',
@@ -75,9 +83,18 @@ class HomeScreen extends StatelessWidget {
       'Study\nMaterial',
       'Current\nAffairs',
     ];
+    const sectionKeys = dashboardSectionKeys;
+    final visibleIndices = session.dashboardSections.visibleKeys
+        .map(sectionKeys.indexOf)
+        .where((index) => index >= 0)
+        .toList();
+    final labels = [
+      for (final i in visibleIndices)
+        session.displayTitles.section(sectionKeys[i], fallbackLabels[i]),
+    ];
     void open(int i) {
       if (i == 0) {
-        session.load();
+        session.ensureLoaded();
         Navigator.push(
           context,
           MaterialPageRoute(
@@ -85,22 +102,58 @@ class HomeScreen extends StatelessWidget {
           ),
         );
       } else if (i == 1) {
-        session.load();
+        session.ensureLoaded();
         Navigator.push(
           context,
           MaterialPageRoute(
             builder: (_) => YearSubjectScreen(session: session),
           ),
         );
+      } else if (i == 2 || i == 3) {
+        session.ensureLoaded();
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => CombinedScreen(session: session, mains: i == 3),
+          ),
+        );
+      } else if (i == 4) {
+        session.ensureLoaded();
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => QuestionPapersScreen(session: session),
+          ),
+        );
+      } else if (i == 5) {
+        session.ensureLoaded();
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => RajyasevaScreen(session: session)),
+        );
+      } else if (i == 6) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => DailyTestScreen(session: session)),
+        );
       } else if (i == 7) {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => PdfLibraryScreen(userId: session.userId),
+            builder: (_) => PdfLibraryScreen(
+              userId: session.userId,
+              screenTitle: session.displayTitles.section(
+                'study_material',
+                'Study Material',
+              ),
+            ),
           ),
         );
       } else {
-        openUiPreview(context, entries[i].$1);
+        openUiPreview(
+          context,
+          session.displayTitles.section(sectionKeys[i], entries[i].$1),
+        );
       }
     }
 
@@ -121,6 +174,36 @@ class HomeScreen extends StatelessWidget {
                 ),
                 sliver: const SliverToBoxAdapter(child: ResponsiveBanner()),
               ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    layout.sideInset,
+                    8,
+                    layout.sideInset,
+                    12,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Explore your preparation',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Practice questions, take tests and revise at your pace.',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      if (visibleIndices.isEmpty) ...[
+                        const SizedBox(height: 12),
+                        const Text(
+                          'No study sections are currently available. Pull down to refresh.',
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
               SliverPadding(
                 padding: EdgeInsets.symmetric(horizontal: layout.sideInset),
                 sliver: SliverGrid(
@@ -131,78 +214,90 @@ class HomeScreen extends StatelessWidget {
                     mainAxisExtent: layout.tileHeight,
                   ),
                   delegate: SliverChildBuilderDelegate((context, i) {
-                    final entry = entries[i];
+                    final originalIndex = visibleIndices[i];
+                    final entry = entries[originalIndex];
                     return DashboardTile(
                       title: labels[i],
                       icon: entry.$2,
                       accent: entry.$3,
-                      onTap: () => open(i),
+                      onTap: () => open(originalIndex),
                     );
-                  }, childCount: entries.length),
+                  }, childCount: visibleIndices.length),
                 ),
               ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    layout.sideInset,
-                    12,
-                    layout.sideInset,
-                    12,
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.start,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Material(
-                        color: const Color(0xFF5146CD),
-                        borderRadius: BorderRadius.circular(16),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () => openUiPreview(context, 'Subscriptions'),
-                          child: const Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.workspace_premium,
-                                  color: Color(0xFFFCD34D),
-                                  size: 36,
-                                ),
-                                SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        'Subscribe Now',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 19,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                      SizedBox(height: 4),
-                                      Text(
-                                        'Unlock your full preparation potential',
-                                        style: TextStyle(
-                                          color: Color(0xFFE0E7FF),
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Icon(Icons.chevron_right, color: Colors.white),
-                              ],
+              if (!session.premium)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      layout.sideInset,
+                      DashboardLayout.gap,
+                      layout.sideInset,
+                      DashboardLayout.gap,
+                    ),
+                    child: Material(
+                      color: Theme.of(context).colorScheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(16),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => SubscriptionScreen(
+                              userId: session.userId,
+                              refreshContent: session.load,
                             ),
                           ),
                         ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.workspace_premium,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onPrimaryContainer,
+                                size: 30,
+                              ),
+                              SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      session.premium
+                                          ? 'My Subscription'
+                                          : session.subscriptionBannerTitle,
+                                      style: TextStyle(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onPrimaryContainer,
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    SizedBox(height: 4),
+                                    Text(
+                                      session.premium
+                                          ? 'View your membership and validity'
+                                          : session.subscriptionBannerMessage,
+                                      style: TextStyle(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onPrimaryContainer,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(Icons.chevron_right, color: Colors.white),
+                            ],
+                          ),
+                        ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         );

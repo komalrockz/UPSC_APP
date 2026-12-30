@@ -36,16 +36,18 @@ class _ExplanationImagesState extends State<ExplanationImages> {
   Widget build(BuildContext context) => FutureBuilder<List<String>>(
     future: images,
     builder: (context, s) {
-      if (s.hasError)
+      if (s.hasError) {
         return TextButton(
           onPressed: () => setState(() => images = load()),
           child: const Text('Unable to load explanation images. Retry'),
         );
-      if (!s.hasData)
+      }
+      if (!s.hasData) {
         return const Padding(
           padding: EdgeInsets.all(12),
           child: LinearProgressIndicator(),
         );
+      }
       return Column(
         children: [
           for (final url in s.data!)
@@ -62,7 +64,7 @@ class _ExplanationImagesState extends State<ExplanationImages> {
                           maxScale: 5,
                           child: Image.network(
                             url,
-                            errorBuilder: (_, __, ___) =>
+                            errorBuilder: (_, _, _) =>
                                 const Text('Image unavailable'),
                           ),
                         ),
@@ -75,7 +77,7 @@ class _ExplanationImagesState extends State<ExplanationImages> {
                     Image.network(
                       url,
                       fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) =>
+                      errorBuilder: (_, _, _) =>
                           const Text('Image unavailable'),
                     ),
                     const Text('Tap to enlarge'),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'home_screen.dart';
+import '../widgets/learning_grid.dart';
 
 class ResourcePreviewScreen extends StatelessWidget {
   final bool downloads;
@@ -46,16 +47,10 @@ class ResourcePreviewScreen extends StatelessWidget {
           'Rajyaseva Prelims',
           'Rajyaseva Mains',
         ])
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Card(
-              child: ListTile(
-                leading: const Icon(Icons.menu_book_outlined),
-                title: Text(name),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => openUiPreview(context, name),
-              ),
-            ),
+          LearningRow(
+            leading: const Icon(Icons.menu_book_outlined),
+            title: name,
+            onTap: () => openUiPreview(context, name),
           ),
       ],
     );

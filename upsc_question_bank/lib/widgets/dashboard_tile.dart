@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/design/responsive_layout.dart';
+import '../core/design/design_tokens.dart';
 
 class DashboardTile extends StatelessWidget {
   final String title;
@@ -20,12 +21,13 @@ class DashboardTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
+    final iconColor = dark ? accent : const Color(0xFF263449);
     return Material(
       color: theme.colorScheme.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(StudyDesign.cardRadius),
         side: BorderSide(
-          color: dark ? const Color(0xFF303B4D) : const Color(0xFFDCE2EC),
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.55),
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -48,10 +50,10 @@ class DashboardTile extends StatelessWidget {
                   width: DashboardLayout.iconSize,
                   height: DashboardLayout.iconSize,
                   decoration: BoxDecoration(
-                    color: accent,
-                    borderRadius: BorderRadius.circular(10),
+                    color: accent.withValues(alpha: dark ? 0.15 : 0.34),
+                    borderRadius: BorderRadius.circular(StudyDesign.iconRadius),
                   ),
-                  child: Icon(icon, color: const Color(0xFF142033), size: 26),
+                  child: Icon(icon, color: iconColor, size: 22),
                 ),
               ),
               const SizedBox(height: DashboardLayout.labelGap),

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../models/session.dart';
 import '../services/supabase_service.dart';
 import 'library_screen.dart';
+import 'subscription_screen.dart';
+import '../widgets/learning_grid.dart';
 
 class ProfileScreen extends StatelessWidget {
   final PracticeSession session;
@@ -21,59 +23,61 @@ class ProfileScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              children: [
-                CircleAvatar(
-                  radius: 36,
-                  child: Text(
-                    email.isEmpty ? '?' : email[0].toUpperCase(),
-                    style: theme.textTheme.headlineMedium,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text('UPSC Aspirant', style: theme.textTheme.titleLarge),
-                const SizedBox(height: 8),
-                Text(email, textAlign: TextAlign.center),
-                const SizedBox(height: 12),
-                Chip(
-                  label: Text(
-                    session.premium ? 'Premium member' : 'Free membership',
-                  ),
-                ),
-              ],
+        ListenableBuilder(listenable: session, builder: (context, _) {
+          final colors = theme.colorScheme;
+          return Container(
+            decoration: BoxDecoration(
+              color: colors.primaryContainer,
+              borderRadius: BorderRadius.circular(20),
             ),
-          ),
+            padding: const EdgeInsets.all(18),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                CircleAvatar(radius: 25, backgroundColor: colors.onPrimaryContainer.withValues(alpha: .12),
+                  foregroundColor: colors.onPrimaryContainer,
+                  child: Text(email.isEmpty ? '?' : email[0].toUpperCase(),
+                    style: theme.textTheme.titleLarge?.copyWith(color: colors.onPrimaryContainer))),
+                const SizedBox(width: 12),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Student profile', style: theme.textTheme.titleMedium?.copyWith(color: colors.onPrimaryContainer)),
+                  Text(email, style: theme.textTheme.bodySmall?.copyWith(color: colors.onPrimaryContainer)),
+                ])),
+              ]),
+              const SizedBox(height: 16),
+              Row(children: [
+                Icon(session.premium ? Icons.workspace_premium_outlined : Icons.person_outline,
+                  color: colors.onPrimaryContainer, size: 20),
+                const SizedBox(width: 8),
+                Expanded(child: Text(session.premium ? 'Premium member' : 'Free membership',
+                  style: theme.textTheme.labelLarge?.copyWith(color: colors.onPrimaryContainer))),
+              ]),
+            ]),
+          );
+        }),
+        const SizedBox(height: 12),
+        LearningRow(
+          leading: const Icon(Icons.workspace_premium_outlined),
+          title: 'My Subscription',
+          onTap: () async {
+            await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+              SubscriptionScreen(userId: session.userId, refreshContent: session.load)));
+          },
         ),
         const SizedBox(height: 24),
-        Text('MY LEARNING', style: theme.textTheme.labelLarge),
+        Text('My learning', style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),
-        Card(
-          child: Column(
-            children: [
-              for (final item in [
-                ('Saved questions', 'Bookmarks', Icons.bookmark_outline),
-                ('Practice history', 'Attempt history', Icons.history),
-              ])
-                ListTile(
-                  leading: Icon(item.$3),
-                  title: Text(item.$1),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          LibraryScreen(session: session, mode: item.$2),
-                    ),
-                  ),
-                ),
-            ],
+        for (final item in [
+          ('Saved questions', 'Bookmarks', Icons.bookmark_outline),
+          ('Practice history', 'Attempt history', Icons.history),
+        ])
+          LearningRow(
+            leading: Icon(item.$3), title: item.$1,
+            onTap: () => Navigator.push(context, MaterialPageRoute(
+              builder: (_) => LibraryScreen(session: session, mode: item.$2),
+            )),
           ),
-        ),
         const SizedBox(height: 24),
-        Text('SETTINGS', style: theme.textTheme.labelLarge),
+        Text('Settings', style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),
         Card(
           child: SwitchListTile(
@@ -90,22 +94,19 @@ class ProfileScreen extends StatelessWidget {
           onPressed: () async {
             try {
               await SupabaseService.client.auth.signOut();
-              if (context.mounted)
+              if (context.mounted) {
                 Navigator.of(context).popUntil((route) => route.isFirst);
+              }
             } catch (_) {
-              if (context.mounted)
+              if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(content: Text('Sign out failed. Retry.')),
                 );
+              }
             }
           },
         ),
         const SizedBox(height: 24),
-        Text(
-          'Version 0.8.2',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodySmall,
-        ),
       ],
     );
   }

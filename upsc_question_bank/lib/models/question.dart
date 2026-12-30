@@ -18,6 +18,7 @@ class Question {
   final bool premium;
   final String difficulty, topic;
   final List<ExamOccurrence> examinations;
+  final String? subjectId, topicId;
   const Question(
     this.id,
     this.subject,
@@ -29,6 +30,8 @@ class Question {
     this.difficulty,
     this.topic, [
     this.examinations = const [],
+    this.subjectId,
+    this.topicId,
   ]);
   factory Question.fromJson(Map<String, dynamic> row) {
     final options =
@@ -53,6 +56,8 @@ class Question {
             (exam) => ExamOccurrence.fromJson(Map<String, dynamic>.from(exam)),
           )
           .toList(),
+      (row['subjects'] as Map)['id'] as String?,
+      (row['topics'] as Map?)?['id'] as String?,
     );
   }
 }

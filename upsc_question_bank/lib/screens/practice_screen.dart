@@ -1,7 +1,11 @@
+import '../widgets/study_app_bar.dart';
+import '../widgets/pinned_study_list.dart';
+import '../widgets/practice_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/question.dart';
+import '../services/supabase_service.dart';
 import '../models/session.dart';
 import '../widgets/explanation_images.dart';
 
@@ -10,12 +14,14 @@ class PracticeScreen extends StatefulWidget {
   final PracticeSession session;
   final bool topicMode;
   final String? topicTitle;
+  final Map<String, String> questionLabels;
   const PracticeScreen({
     super.key,
     required this.items,
     required this.session,
     this.topicMode = false,
     this.topicTitle,
+    this.questionLabels = const {},
   });
   @override
   State<PracticeScreen> createState() => _PracticeScreenState();
@@ -33,16 +39,18 @@ class _PracticeScreenState extends State<PracticeScreen> {
     setState(() {
       if (!revealed.add(id)) revealed.remove(id);
     });
-    if (revealed.contains(id))
+    if (revealed.contains(id)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final target = explanationKey.currentContext;
-        if (mounted && target != null)
+        if (mounted && target != null) {
           Scrollable.ensureVisible(
             target,
             duration: const Duration(milliseconds: 250),
             alignment: 0.1,
           );
+        }
       });
+    }
   }
 
   void restart(List<Question> items) {
@@ -57,6 +65,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
           session: widget.session,
           topicMode: widget.topicMode,
           topicTitle: widget.topicTitle,
+          questionLabels: widget.questionLabels,
         ),
       ),
     );
@@ -66,10 +75,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
     try {
       await action();
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Request failed. Please retry.')),
         );
+      }
     }
   }
 
@@ -80,16 +90,37 @@ class _PracticeScreenState extends State<PracticeScreen> {
       await widget.session.answer(q, choice);
       final result = widget.session.answers[q.id];
       if (mounted && result != null) {
-        setState(() => completed[q.id] = result!.isCorrect);
+        setState(() => completed[q.id] = result.isCorrect);
         HapticFeedback.lightImpact();
       }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Could not submit. Please retry.')),
         );
+      }
     } finally {
       if (mounted) setState(() => submitting = false);
+    }
+  }
+
+  Future<void> reportQuestion(Question q) async {
+    String draft = '';
+    final message = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Report question'),
+      content: TextField(onChanged: (value) => draft = value, maxLength: 500, maxLines: 4,
+        decoration: const InputDecoration(hintText: 'Describe the incorrect answer, wording or explanation')),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        FilledButton(onPressed: () { final value = draft.trim();
+          if (value.isNotEmpty) Navigator.pop(ctx, value); }, child: const Text('Submit'))],
+    ));
+    if (message == null || !mounted) return;
+    try {
+      widget.session.checkUser();
+      await SupabaseService.client.rpc('report_question_v42', params: {'p_question': q.id, 'p_message': message});
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Report submitted')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not submit report. Please retry.')));
     }
   }
 
@@ -100,100 +131,54 @@ class _PracticeScreenState extends State<PracticeScreen> {
       finished = true;
     }
   });
+  Future<void> jumpToQuestion() async {
+    if (submitting || widget.session.busy) return;
+    final target = await showPracticeQuestionPicker(
+      context,
+      current: index,
+      statuses: [
+        for (final question in widget.items)
+          if (widget.session.answers[question.id] case final AnswerResult answer)
+            answer.isCorrect ? PracticeQuestionStatus.correct : PracticeQuestionStatus.incorrect
+          else if (skipped.contains(question.id))
+            PracticeQuestionStatus.skipped
+          else
+            PracticeQuestionStatus.unattempted,
+      ],
+    );
+    if (mounted && !submitting && !widget.session.busy && target != null) {
+      setState(() => index = target);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.session,
     builder: (context, _) {
       final theme = Theme.of(context), colors = theme.colorScheme;
-      final dark = theme.brightness == Brightness.dark;
-      final correctAccent = Color(dark ? 0xFF6EE7B7 : 0xFF047857);
-      final incorrectAccent = Color(dark ? 0xFFFDA4AF : 0xFFBE123C);
-      final correctFill = Color(dark ? 0xFF19332F : 0xFFECFDF5);
-      final incorrectFill = Color(dark ? 0xFF30232F : 0xFFFFF1F2);
-      final correctBorder = Color(dark ? 0xFF356B58 : 0xFF86BBA5);
-      final incorrectBorder = Color(dark ? 0xFF74414E : 0xFFD9A0AD);
-      final skippedAccent = Color(dark ? 0xFFFCD34D : 0xFF92600A);
-      if (widget.items.isEmpty)
+      final correctAccent = practiceStatusColor(context, PracticeQuestionStatus.correct);
+      if (widget.items.isEmpty) {
         return Scaffold(
-          appBar: AppBar(title: const Text('Practice')),
+          appBar: StudyAppBar(title: const Text('Practice')),
           body: const Center(child: Text('No questions yet')),
         );
+      }
       if (finished) {
         final right = completed.values.where((v) => v).length;
         final wrong = completed.length - right;
         final remaining = widget.items.length - completed.length;
-        final accuracy = completed.isEmpty
-            ? '—'
-            : '${(100 * right / completed.length).round()}%';
         return Scaffold(
-          appBar: AppBar(title: const Text('Practice Results')),
+          appBar: StudyAppBar(title: const Text('Practice Results')),
           body: SafeArea(
             child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                Icon(
-                  Icons.emoji_events_outlined,
-                  size: 64,
-                  color: colors.primary,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Session complete',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.headlineSmall,
-                ),
-                Text(
-                  widget.topicTitle ?? 'Practice',
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 20),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      children: [
-                        Text('Accuracy', style: theme.textTheme.labelLarge),
-                        Text(accuracy, style: theme.textTheme.headlineMedium),
-                        Text(
-                          '${widget.items.length} total questions · ${completed.length} submitted',
-                        ),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            if (right > 0)
-                              Expanded(
-                                flex: right,
-                                child: Container(
-                                  height: 8,
-                                  color: correctAccent,
-                                ),
-                              ),
-                            if (wrong > 0)
-                              Expanded(
-                                flex: wrong,
-                                child: Container(
-                                  height: 8,
-                                  color: incorrectAccent,
-                                ),
-                              ),
-                            if (remaining > 0)
-                              Expanded(
-                                flex: remaining,
-                                child: Container(
-                                  height: 8,
-                                  color: colors.outline,
-                                ),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          '$right correct · $wrong incorrect · $remaining not submitted',
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                Text('Session complete', style: theme.textTheme.headlineSmall),
+                const SizedBox(height: 4),
+                Text(widget.topicTitle ?? 'Practice',
+                  style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant)),
+                const SizedBox(height: 18),
+                PracticeResultSummary(correct: right, incorrect: wrong, remaining: remaining),
                 const SizedBox(height: 20),
                 if (wrong > 0)
                   FilledButton(
@@ -223,9 +208,13 @@ class _PracticeScreenState extends State<PracticeScreen> {
           locked = result != null,
           busy = submitting || widget.session.busy;
       return Scaffold(
-        appBar: AppBar(
+        appBar: StudyAppBar(
           title: Text(widget.topicTitle ?? q.subject),
+          homeEnabled: !busy,
+          homeConfirmation: 'Leave this practice session? Submitted answers remain saved; unfinished selections will be discarded.',
           actions: [
+            IconButton(tooltip: 'Report question', icon: const Icon(Icons.flag_outlined),
+              onPressed: busy ? null : () => reportQuestion(q)),
             IconButton(
               tooltip: 'Bookmark',
               onPressed: busy
@@ -240,276 +229,124 @@ class _PracticeScreenState extends State<PracticeScreen> {
           ],
         ),
         body: SafeArea(
-          child: ListView(
+          child: PinnedStudyList(
             key: ValueKey(index),
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.all(16),
+            pinThreshold: 460,
+            header: [
+              PracticeProgressHeader(
+                index: index,
+                total: widget.items.length,
+                difficulty: q.difficulty,
+                onJump: busy ? null : jumpToQuestion,
+              ),
+            ],
             children: [
-              Row(
-                children: [
-                  Text(
-                    'QUESTION ${index + 1} / ${widget.items.length}',
-                    style: theme.textTheme.labelLarge,
-                  ),
-                  const Spacer(),
-                  Text(q.difficulty.toUpperCase()),
-                ],
-              ),
-              const SizedBox(height: 12),
-              LinearProgressIndicator(
-                value: (index + 1) / widget.items.length,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                height: 52,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: widget.items.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 6),
-                  itemBuilder: (_, i) {
-                    final id = widget.items[i].id;
-                    final answer = widget.session.answers[id];
-                    final status = answer != null
-                        ? (answer.isCorrect ? 'Correct' : 'Incorrect')
-                        : skipped.contains(id)
-                        ? 'Skipped'
-                        : 'Unattempted';
-                    final accent = answer != null
-                        ? (answer.isCorrect ? correctAccent : incorrectAccent)
-                        : skipped.contains(id)
-                        ? skippedAccent
-                        : colors.outline;
-                    return Tooltip(
-                      message: status,
-                      child: ChoiceChip(
-                        label: Text('${i + 1}'),
-                        selected: i == index,
-                        showCheckmark: false,
-                        backgroundColor: Color.alphaBlend(
-                          accent.withAlpha(35),
-                          colors.surface,
-                        ),
-                        selectedColor: Color.alphaBlend(
-                          accent.withAlpha(55),
-                          colors.surface,
-                        ),
-                        side: BorderSide(
-                          color: i == index ? colors.primary : accent,
-                          width: i == index ? 2 : 1,
-                        ),
-                        onSelected: busy
-                            ? null
-                            : (_) => setState(() => index = i),
-                      ),
-                    );
-                  },
+              if (widget.questionLabels[q.id] case final String label) ...[
+                Text(label, style: theme.textTheme.labelMedium?.copyWith(
+                  color: colors.onSurfaceVariant, height: 1.4,
+                )),
+                const SizedBox(height: 8),
+              ],
+              SelectableText(
+                q.prompt.trim(),
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w600, height: 1.48,
                 ),
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 12,
-                runSpacing: 4,
-                children: [
-                  Text('● Correct', style: TextStyle(color: correctAccent)),
-                  Text('● Incorrect', style: TextStyle(color: incorrectAccent)),
-                  Text('● Skipped', style: TextStyle(color: skippedAccent)),
-                  const Text('○ Unattempted'),
-                ],
-              ),
-              const SizedBox(height: 20),
-              Text(q.prompt, style: theme.textTheme.titleLarge),
-              const SizedBox(height: 20),
+              const SizedBox(height: 18),
               for (var i = 0; i < q.options.length; i++)
-                Builder(
-                  builder: (context) {
-                    final selected = locked
-                        ? result!.selected == i
-                        : choice == i;
-                    final right = locked && result!.correct == i;
-                    final wrong = locked && selected && !right;
-                    final accent = right
-                        ? correctAccent
-                        : wrong
-                        ? incorrectAccent
-                        : colors.primary;
-                    final highlighted = selected || right;
-                    final fill = right
-                        ? correctFill
-                        : wrong
-                        ? incorrectFill
-                        : highlighted
-                        ? Color.alphaBlend(accent.withAlpha(30), colors.surface)
-                        : colors.surface;
-                    final border = right
-                        ? correctBorder
-                        : wrong
-                        ? incorrectBorder
-                        : highlighted
-                        ? accent
-                        : colors.outlineVariant;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Semantics(
-                        selected: selected,
-                        button: true,
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          decoration: BoxDecoration(
-                            color: fill,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: border, width: 1),
-                          ),
-                          child: Material(
-                            color: Colors.transparent,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(18),
-                              onTap: locked || busy
-                                  ? null
-                                  : () {
-                                      HapticFeedback.selectionClick();
-                                      setState(() => picks[q.id] = i);
-                                      if (widget.topicMode) submit(q, i);
-                                    },
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Row(
-                                  children: [
-                                    CircleAvatar(
-                                      backgroundColor: highlighted
-                                          ? Color.alphaBlend(
-                                              accent.withAlpha(40),
-                                              colors.surface,
-                                            )
-                                          : colors.surfaceContainerHighest,
-                                      foregroundColor: highlighted
-                                          ? accent
-                                          : colors.onSurface,
-                                      child: Text(String.fromCharCode(65 + i)),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(child: Text(q.options[i])),
-                                    Icon(
-                                      right
-                                          ? Icons.check_circle
-                                          : wrong
-                                          ? Icons.cancel
-                                          : selected
-                                          ? Icons.radio_button_checked
-                                          : Icons.radio_button_unchecked,
-                                      color: selected || right
-                                          ? accent
-                                          : colors.outline,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
+                PracticeOptionTile(
+                  key: ValueKey('practice-option-$i'),
+                  index: i,
+                  text: q.options[i],
+                  chosen: locked ? result.selected == i : choice == i,
+                  locked: locked,
+                  state: locked
+                      ? (result.correct == i ? PracticeOptionState.correct
+                        : result.selected == i ? PracticeOptionState.incorrect : PracticeOptionState.idle)
+                      : choice == i ? PracticeOptionState.selected : PracticeOptionState.idle,
+                  onTap: locked || busy ? null : () {
+                    HapticFeedback.selectionClick();
+                    setState(() => picks[q.id] = i);
+                    if (widget.topicMode) submit(q, i);
                   },
                 ),
               if (locked && widget.topicMode)
-                OutlinedButton(
+                OutlinedButton.icon(
                   onPressed: () => toggleExplanation(q.id),
-                  child: Text(
-                    revealed.contains(q.id)
-                        ? 'Hide Explanation'
-                        : 'View Explanation',
+                  icon: Icon(revealed.contains(q.id)
+                    ? Icons.expand_less_rounded : Icons.lightbulb_outline_rounded),
+                  label: Text(revealed.contains(q.id)
+                    ? 'Hide Explanation' : 'View Explanation'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 46),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
                   ),
                 ),
               if (locked && (!widget.topicMode || revealed.contains(q.id)))
-                Card(
+                Container(
                   key: explanationKey,
-                  child: Padding(
-                    padding: const EdgeInsets.all(18),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          result!.isCorrect
-                              ? 'Correct answer!'
-                              : 'Not quite — keep learning',
-                          style: theme.textTheme.titleLarge,
+                  margin: const EdgeInsets.only(top: 12),
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: colors.surface,
+                    border: Border.all(color: colors.primary.withValues(alpha: 0.25)),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(children: [
+                        Icon(Icons.lightbulb_outline_rounded, color: colors.primary, size: 21),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text('Explanation', style: theme.textTheme.titleMedium)),
+                      ]),
+                      const SizedBox(height: 12),
+                      if (result.correct >= 0 && result.correct < q.options.length)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: correctAccent.withValues(alpha: 0.09),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text('Correct answer', style: theme.textTheme.labelMedium?.copyWith(
+                              color: correctAccent, fontWeight: FontWeight.w700,
+                            )),
+                            const SizedBox(height: 4),
+                            Text(q.options[result.correct], style: theme.textTheme.bodyMedium),
+                          ]),
                         ),
-                        const Divider(),
-                        if (result!.correct >= 0 &&
-                            result!.correct < q.options.length)
-                          Text('Answer: ${q.options[result!.correct]}'),
-                        const SizedBox(height: 8),
-                        if (result!.explanation.trim().isNotEmpty)
-                          Text(result!.explanation),
-                        ExplanationImages(
-                          key: ValueKey(q.id),
-                          questionId: q.id,
-                        ),
+                      if (result.explanation.trim().isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        SelectableText(result.explanation, style: theme.textTheme.bodyLarge?.copyWith(height: 1.55)),
                       ],
-                    ),
+                      ExplanationImages(
+                        key: ValueKey(q.id),
+                        questionId: q.id,
+                      ),
+                    ],
                   ),
                 ),
             ],
           ),
         ),
-        bottomNavigationBar: SafeArea(
-          top: false,
-          minimum: const EdgeInsets.only(bottom: 16),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: busy || (!locked && choice == null)
-                        ? null
-                        : locked
-                        ? next
-                        : () => submit(q, choice!),
-                    child: submitting
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : Text(
-                            locked
-                                ? (index + 1 == widget.items.length
-                                      ? 'View Results'
-                                      : 'Next Question')
-                                : 'Submit Answer',
-                          ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    TextButton(
-                      onPressed: busy || index == 0
-                          ? null
-                          : () => setState(() => index--),
-                      child: const Text('Previous'),
-                    ),
-                    if (!locked)
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () {
-                                skipped.add(q.id);
-                                next();
-                              },
-                        child: const Text('Skip'),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
+        bottomNavigationBar: PracticeActionBar(
+          primaryLabel: locked
+              ? (index + 1 == widget.items.length ? 'View Results' : 'Next Question')
+              : 'Submit Answer',
+          submitting: submitting,
+          onPrimary: busy || (!locked && choice == null)
+              ? null
+              : locked ? next : () => submit(q, choice!),
+          onPrevious: busy || index == 0 ? null : () => setState(() => index--),
+          showSkip: !locked,
+          onSkip: busy || locked ? null : () {
+            skipped.add(q.id);
+            next();
+          },
         ),
       );
     },
